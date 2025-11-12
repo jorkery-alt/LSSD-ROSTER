@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LSSD Roster Management</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+        import { getFirestore, collection, getDocs, setDoc, doc, deleteDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyApVhb9ONOMJDDw9dsEWrj3pdAMWd9QwWQ",
+            authDomain: "lssd-roster.firebaseapp.com",
+            projectId: "lssd-roster",
+            storageBucket: "lssd-roster.firebasestorage.app",
+            messagingSenderId: "542346897235",
+            appId: "1:542346897235:web:90a911ab2a44132e02e3a6"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        window.firebaseDB = db;
+        window.firestoreFunctions = { collection, getDocs, setDoc, doc, deleteDoc, onSnapshot };
+    </script>
+    <style>
+        @keyframes slide-in {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        .animate-slide-in { animation: slide-in 0.3s ease-out; }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-slate-900 via-amber-950 to-slate-900 min-h-screen">
+    <div id="app"></div>
+
+    <script type="module">
+        const { collection, getDocs, setDoc, doc, deleteDoc, onSnapshot } = window.firestoreFunctions;
+        const db = window.firebaseDB;
+
+        const grades = [
+            'Sheriff', 'Undersheriff', 'Chef de Division', 'Commandant de Secteur', 'Major', 'Capitaine',
+            'Lieutenant II', 'Lieutenant I', 'Sergent-Chef', 'Senior Deputy',
+            'Sergent III', 'Sergent II', 'Sergent', 'Caporal-Chef', 'Caporal II',
+            'Caporal', 'Député-Chef', 'Député', 'Député Probatoire'
+        ];
+
+        const certifications = [
+            { id: 'iru', emoji: '🕵🏻', name: 'IRU' },
+            { id: 'srt', emoji: '🛡', name: 'SRT' },
+            { id: 'heat', emoji: '🚙', name: 'HEAT' },
+            { id: 'sru', emoji: '🏎️', name: 'SRU' },
+            { id: 'shark', emoji: '🚢', name: 'Shark' },
+            { id: 'motocross', emoji: '🏍️', name: 'Moto Cross' },
+            { id: 'logistique', emoji: '📦', name: 'Logistique' },
+            { id: 'k9', emoji: '🐕🦺', name: 'K9' },
+            { id: 'superviseur', emoji: '📋', name: 'Superviseur' },
+            { id: 'ppa_pdc', emoji: '🔫', name: 'PPA/PDC' },
+            { id: 'air_support', emoji: '🚁', name: 'Air Support' },
+            { id: 'dispatch', emoji: '📻', name: 'Dispatch' },
+            { id: 'formateur_academique', emoji: '🎓', name: 'Formateur Académique' },
+            { id: 'recruteur', emoji: '👥', name: 'Recruteur' },
+            { id: 'agent_integration', emoji: '💼', name: 'Agent d\'Intégration' },
+            { id: 'instructeur_cir', emoji: '📑', name: 'Instructeur CIR' }
+        ];
+
+        const gradeRequirements = {
+            'Sheriff': { minDays: 0, requiredCerts: [] },
+            'Undersheriff': { minDays: 0, requiredCerts: [] },
+            'Chef de Division': { minDays: 0, requiredCerts: [] },
+            'Commandant de Secteur': { minDays: 0, requiredCerts: [] },
+            'Major': { minDays: 0, requiredCerts: [] },
+            'Capitaine': { minDays: 0, requiredCerts: [] },
+            'Lieutenant II': { minDays: 60, requiredCerts: ['superviseur'] },
+            'Lieutenant I': { minDays: 45, requiredCerts: ['superviseur'] },
+            'Sergent-Chef': { minDays: 60, requiredCerts: ['ppa_pdc', 'shark'] },
+            'Senior Deputy': { minDays: 45, requiredCerts: ['ppa_pdc', 'shark'] },
+            'Sergent III': { minDays: 30, requiredCerts: ['ppa_pdc', 'shark'] },
+            'Sergent II': { minDays: 21, requiredCerts: ['ppa_pdc', 'shark'] },
+            'Sergent': { minDays: 14, requiredCerts: ['ppa_pdc', 'shark'] },
+            'Caporal-Chef': { minDays: 10, requiredCerts: ['ppa_pdc'] },
+            'Caporal II': { minDays: 7, requiredCerts: ['ppa_pdc'] },
+            'Caporal': { minDays: 5, requiredCerts: ['ppa_pdc'] },
+            'Député-Chef': { minDays: 3, requiredCerts: [] },
+            'Député': { minDays: 1, requiredCerts: [] },
+            'Député Probatoire': { minDays: 0, requiredCerts: [] }
+        };
+
+        let state = {
+            isAuthenticated: false,
+            agents: [],
+            credentials: { username: 'admin', password: 'lssd2025' },
+            showAddAgent: false,
+            showSettings: false,
+            showMatricules: false,
+            showRequirements: false,
+            editingAgent: null,
+            notifications: [],
+            loginAttempts: 0
+        };
+
+        function getDaysInGrade(datePromo) {
+            if (!datePromo) return 0;
+            const promoDate = new Date(datePromo);
+            const today = new Date();
+            const diffTime = Math.abs(today - promoDate);
+            return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        }
+
+        function checkGradeRequirements(agent) {
+            const requirements = gradeRequirements[agent.grade];
+            if (!requirements) return { status: 'unknown', details: {} };
+
+            const daysInGrade = getDaysInGrade(agent.datePromo);
+            const hasRequiredTime = daysInGrade >= requirements.minDays;
+            const hasRequiredCerts = requirements.requiredCerts.every(cert => 
+                agent.certifications.includes(cert)
+            );
+
+            const missingCerts = requirements.requiredCerts.filter(cert => 
+                !agent.certifications.includes(cert)
+            );
+
+            return {
+                status: !hasRequiredCerts ? 'missing' : hasRequiredTime && hasRequiredCerts ? 'valid' : 'pending',
+                daysInGrade,
+                daysRequired: requirements.minDays,
+                hasRequiredTime,
+                hasRequiredCerts,
+                missingCerts
+            };
+        }
+
+        function getGradeCategory(grade) {
+            if (grade === 'Sheriff' || grade === 'Undersheriff' || grade === 'Chef de Division' || grade === 'Commandant de Secteur') return 'Commandement';
+            if (grade === 'Major' || grade === 'Capitaine') return 'État-Major';
+            if (grade === 'Lieutenant II' || grade === 'Lieutenant I') return 'Officiers Subalternes';
+            if (grade === 'Sergent-Chef' || grade === 'Senior Deputy' || grade === 'Sergent III' || grade === 'Sergent II' || grade === 'Sergent') return 'Sous-Officiers';
+            if (grade.includes('Caporal') || grade.includes('Député')) return 'Hommes de Rang';
+            return 'Autres';
+        }
+
+        async function loadAgents() {
+            const querySnapshot = await getDocs(collection(db, 'agents'));
+            state.agents = [];
+            querySnapshot.forEach((doc) => {
+                state.agents.push({ id: doc.id, ...doc.data() });
+            });
+            render();
+        }
+
+        async function saveAgent(agent) {
+            await setDoc(doc(db, 'agents', agent.matricule), agent);
+            addNotification(`✅ Agent ${agent.name} sauvegardé`, 'success');
+            await loadAgents();
+        }
+
+        async function deleteAgent(matricule) {
+            if (confirm('Supprimer cet agent ?')) {
+                await deleteDoc(doc(db, 'agents', matricule));
+                addNotification('🗑️ Agent supprimé', 'info');
+                await loadAgents();
+            }
+        }
+
+        function addNotification(message, type = 'info') {
+            const id = Date.now();
+            state.notifications.push({ id, message, type });
+            render();
+            setTimeout(() => {
+                state.notifications = state.notifications.filter(n => n.id !== id);
+                render();
+            }, 5000);
+        }
+
+        function handleLogin(username, password) {
+            state.loginAttempts++;
+            if (username.trim().toLowerCase() === state.credentials.username.toLowerCase() && 
+                password.trim() === state.credentials.password) {
+                state.isAuthenticated = true;
+                addNotification('✅ Connexion réussie', 'success');
+                loadAgents();
+            } else {
+                alert('❌ Identifiants incorrects\n\nUtilisez: admin / lssd2025');
+            }
+            render();
+        }
+
+        async function toggleCertification(matricule, certId) {
+            const agent = state.agents.find(a => a.matricule === matricule);
+            const cert = certifications.find(c => c.id === certId);
+            const hasCert = agent.certifications.includes(certId);
+
+            if (hasCert) {
+                agent.certifications = agent.certifications.filter(c => c !== certId);
+                addNotification(`➖ ${cert.emoji} ${cert.name} retiré`, 'info');
+            } else {
+                agent.certifications.push(certId);
+                addNotification(`✅ ${cert.emoji} ${cert.name} ajouté`, 'success');
+            }
+
+            await saveAgent(agent);
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+            
+            if (!state.isAuthenticated) {
+                app.innerHTML = renderLogin();
+                setupLoginListeners();
+                return;
+            }
+
+            app.innerHTML = renderMain();
+            setupMainListeners();
+        }
+
+        function renderLogin() {
+            return `
+                <div class="min-h-screen flex items-center justify-center p-4">
+                    <div class="bg-slate-800 rounded-lg shadow-2xl p-8 max-w-md w-full border-2 border-amber-600">
+                        <div class="text-center mb-8">
+                            <img src="https://i.imgur.com/b0NPp5H.jpeg" alt="LSSD" class="w-40 h-40 mx-auto mb-4 object-contain">
+                            <h1 class="text-3xl font-bold text-amber-100 mb-2">LSSD ROSTER</h1>
+                            <p class="text-amber-300">Authentification requise</p>
+                            <p class="text-xs text-slate-400 mt-2">Tentatives: ${state.loginAttempts}</p>
+                        </div>
+                        <div class="space-y-4">
+                            <input type="text" id="username" placeholder="admin" 
+                                class="w-full bg-slate-700 text-white px-4 py-3 rounded-lg border-2 border-slate-600 focus:border-amber-500 focus:outline-none text-lg">
+                            <input type="password" id="password" placeholder="lssd2025" 
+                                class="w-full bg-slate-700 text-white px-4 py-3 rounded-lg border-2 border-slate-600 focus:border-amber-500 focus:outline-none text-lg">
+                            <button id="loginBtn" class="w-full bg-amber-600 hover:bg-amber-700 text-white px-6 py-4 rounded-lg font-bold text-lg">
+                                🔒 SE CONNECTER
+                            </button>
+                        </div>
+                        <div class="mt-6 p-4 bg-slate-700 rounded-lg text-center">
+                            <p class="text-amber-300 text-sm font-semibold mb-2">Identifiants par défaut:</p>
+                            <p class="text-white font-mono">👤 admin</p>
+                            <p class="text-white font-mono">🔑 lssd2025</p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderMain() {
+            const groupedAgents = state.agents.reduce((acc, agent) => {
+                const category = getGradeCategory(agent.grade);
+                if (!acc[category]) acc[category] = [];
+                acc[category].push(agent);
+                return acc;
+            }, {});
+
+            const categoryOrder = ['Commandement', 'État-Major', 'Officiers Subalternes', 'Sous-Officiers', 'Hommes de Rang'];
+
+            return `
+                <div class="p-4 max-w-[1600px] mx-auto">
+                    <div class="fixed top-4 right-4 z-50 space-y-2">
+                        ${state.notifications.map(n => `
+                            <div class="px-4 py-3 rounded-lg shadow-lg animate-slide-in ${
+                                n.type === 'success' ? 'bg-green-600' : n.type === 'error' ? 'bg-red-600' : 'bg-blue-600'
+                            } text-white">${n.message}</div>
+                        `).join('')}
+                    </div>
+
+                    <div class="bg-gradient-to-r from-amber-900 to-amber-800 rounded-lg shadow-2xl p-6 mb-6 border-2 border-amber-600">
+                        <div class="flex items-center justify-between flex-wrap gap-4">
+                            <div class="flex items-center gap-4">
+                                <img src="https://i.imgur.com/b0NPp5H.jpeg" alt="LSSD" class="w-20 h-20 object-contain">
+                                <div>
+                                    <h1 class="text-3xl font-bold text-amber-100">LOS SANTOS SHERIFF DEPARTMENT</h1>
+                                    <p class="text-amber-300">Gestion du Roster - ${state.agents.length} Agents</p>
+                                </div>
+                            </div>
+                            <div class="flex gap-3 flex-wrap">
+                                <button onclick="window.app.showAddAgent()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg">
+                                    ➕ Ajouter
+                                </button>
+                                <button onclick="window.app.toggleMatricules()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg">
+                                    🆔 Matricules
+                                </button>
+                                <button onclick="window.app.logout()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg">
+                                    🚪 Déconnexion
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    ${state.showMatricules ? `
+                        <div class="bg-slate-800 rounded-lg shadow-2xl p-6 mb-6 border border-indigo-500/30">
+                            <h2 class="text-2xl font-bold text-amber-100 mb-4">🆔 Matricules (100-200)</h2>
+                            <div class="grid grid-cols-10 gap-2 bg-slate-900 p-4 rounded-lg max-h-96 overflow-y-auto">
+                                ${Array.from({ length: 101 }, (_, i) => {
+                                    const mat = (100 + i).toString();
+                                    const agent = state.agents.find(a => a.matricule === mat);
+                                    return `<div class="p-2 rounded text-center text-sm font-mono ${agent ? 'bg-red-600' : 'bg-green-600'} text-white" 
+                                        title="${agent ? mat + ' - ' + agent.name : mat + ' - Disponible'}">${mat}</div>`;
+                                }).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+
+                    ${categoryOrder.map(category => {
+                        const agents = groupedAgents[category] || [];
+                        if (agents.length === 0) return '';
+                        return `
+                            <div class="mb-6">
+                                <div class="bg-amber-900 rounded-t-lg px-6 py-3 border-2 border-amber-600">
+                                    <h2 class="text-xl font-bold text-amber-100">🎖️ ${category} (${agents.length})</h2>
+                                </div>
+                                <div class="bg-slate-800 rounded-b-lg border-2 border-amber-600 border-t-0 overflow-x-auto">
+                                    <table class="w-full text-sm">
+                                        <thead class="bg-slate-900">
+                                            <tr>
+                                                <th class="px-3 py-2 text-amber-300">MAT</th>
+                                                <th class="px-3 py-2 text-amber-300">Nom</th>
+                                                <th class="px-3 py-2 text-amber-300">Grade</th>
+                                                <th class="px-2 py-2 text-amber-300">✓</th>
+                                                <th class="px-2 py-2 text-amber-300">📅</th>
+                                                ${certifications.map(c => `<th class="px-2 py-2 text-amber-300">${c.emoji}</th>`).join('')}
+                                                <th class="px-3 py-2 text-amber-300">Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            ${agents.map((agent, idx) => {
+                                                const req = checkGradeRequirements(agent);
+                                                return `
+                                                    <tr class="${idx % 2 === 0 ? 'bg-slate-800/50' : 'bg-slate-900/50'}">
+                                                        <td class="px-3 py-3 text-amber-200 font-mono font-bold">${agent.matricule}</td>
+                                                        <td class="px-3 py-3 text-white">${agent.name}</td>
+                                                        <td class="px-3 py-3"><span class="bg-amber-700 text-amber-100 px-2 py-1 rounded-full text-xs">${agent.grade}</span></td>
+                                                        <td class="px-2 py-3 text-center">${req.status === 'missing' ? '🔴' : req.status === 'valid' ? '🟢' : '⚪'}</td>
+                                                        <td class="px-2 py-3 text-center text-amber-200">${req.daysInGrade}j</td>
+                                                        ${certifications.map(cert => `
+                                                            <td class="px-2 py-3 text-center">
+                                                                <button onclick="window.app.toggleCert('${agent.matricule}', '${cert.id}')" 
+                                                                    class="w-7 h-7 rounded-lg ${agent.certifications.includes(cert.id) ? 'bg-green-600' : 'bg-slate-600/50'}">
+                                                                    ${agent.certifications.includes(cert.id) ? '✓' : ''}
+                                                                </button>
+                                                            </td>
+                                                        `).join('')}
+                                                        <td class="px-3 py-3 text-center">
+                                                            <button onclick="window.app.deleteAgent('${agent.matricule}')" class="bg-red-600 hover:bg-red-700 text-white p-1.5 rounded">🗑️</button>
+                                                        </td>
+                                                    </tr>
+                                                `;
+                                            }).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+
+                    ${state.showAddAgent ? `
+                        <div class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+                            <div class="bg-slate-800 rounded-lg p-6 max-w-md w-full border-2 border-amber-500">
+                                <h2 class="text-2xl font-bold text-amber-100 mb-4">Nouvel Agent</h2>
+                                <div class="space-y-3">
+                                    <input type="text" id="newMatricule" placeholder="Matricule" class="w-full bg-slate-700 text-white px-4 py-2 rounded-lg">
+                                    <input type="text" id="newName" placeholder="Nom" class="w-full bg-slate-700 text-white px-4 py-2 rounded-lg">
+                                    <select id="newGrade" class="w-full bg-slate-700 text-white px-4 py-2 rounded-lg">
+                                        ${grades.map(g => `<option value="${g}">${g}</option>`).join('')}
+                                    </select>
+                                    <input type="date" id="newDate" value="${new Date().toISOString().split('T')[0]}" class="w-full bg-slate-700 text-white px-4 py-2 rounded-lg">
+                                </div>
+                                <div class="flex gap-3 mt-4">
+                                    <button onclick="window.app.addAgent()" class="flex-1 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg">Ajouter</button>
+                                    <button onclick="window.app.closeAddAgent()" class="flex-1 bg-slate-600 hover:bg-slate-700 text-white px-4 py-2 rounded-lg">Annuler</button>
+                                </div>
+                            </div>
+                        </div>
+                    ` : ''}
+                </div>
+            `;
+        }
+
+        function setupLoginListeners() {
+            const loginBtn = document.getElementById('loginBtn');
+            const username = document.getElementById('username');
+            const password = document.getElementById('password');
+            
+            loginBtn.onclick = () => handleLogin(username.value, password.value);
+            password.onkeypress = (e) => { if (e.key === 'Enter') handleLogin(username.value, password.value); };
+        }
+
+        function setupMainListeners() {}
+
+        window.app = {
+            showAddAgent: () => { state.showAddAgent = true; render(); },
+            closeAddAgent: () => { state.showAddAgent = false; render(); },
+            toggleMatricules: () => { state.showMatricules = !state.showMatricules; render(); },
+            logout: () => { state.isAuthenticated = false; render(); },
+            toggleCert: toggleCertification,
+            deleteAgent: deleteAgent,
+            addAgent: async () => {
+                const mat = document.getElementById('newMatricule').value;
+                const name = document.getElementById('newName').value;
+                const grade = document.getElementById('newGrade').value;
+                const date = document.getElementById('newDate').value;
+                
+                if (!mat || !name) {
+                    alert('Matricule et nom requis');
+                    return;
+                }
+                
+                const agent = {
+                    matricule: mat,
+                    name,
+                    grade,
+                    dateEntree: date,
+                    datePromo: date,
+                    certifications: []
+                };
+                
+                await saveAgent(agent);
+                state.showAddAgent = false;
+            }
+        };
+
+        render();
+    </script>
+</body>
+</html>
+```
+
+4. Cliquez sur **Commit new file** en bas
+
+## 🌐 **ÉTAPE 4 : Activer GitHub Pages**
+
+1. Dans votre repository, allez dans **Settings** (en haut)
+2. Dans le menu à gauche, cliquez sur **Pages**
+3. Dans "Branch", sélectionnez **main**
+4. Cliquez sur **Save**
+5. Attendez 2-3 minutes
+
+## 🎉 **ÉTAPE 5 : Accéder à votre site**
+
+Votre site sera accessible à l'adresse :
+```
+https://VOTRE-USERNAME.github.io/lssd-roster/
